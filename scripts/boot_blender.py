@@ -1,6 +1,6 @@
 import bpy, sys, os
 
-LOG = r"D:\桌面\blender建模测试\.workbuddy\blender\boot.txt"
+LOG = os.environ.get("CHARPIPE_BOOT_LOG") or os.path.join(os.path.expanduser("~"), ".charpipe_boot.txt")
 def L(*a):
     with open(LOG, "a", encoding="utf-8") as f:
         f.write(" ".join(str(x) for x in a) + "\n")
@@ -13,12 +13,13 @@ try:
 except Exception as e:
     L("addon_enable failed:", e)
 
-BLEND = r"D:\桌面\blender建模测试\cyberpunk_girl_anim_v5.blend"
-if os.path.exists(BLEND):
+# 启动时加载的工程由环境变量给；不设就停在空场景（阶段一脚本自己会清场）
+BLEND = os.environ.get("CHARPIPE_BLEND", "")
+if BLEND and os.path.exists(BLEND):
     bpy.ops.wm.open_mainfile(filepath=BLEND)
     L("opened", BLEND)
 else:
-    L("blend missing")
+    L("start with empty scene")
 
 mod = sys.modules.get("blender_mcp")
 L("module:", mod)

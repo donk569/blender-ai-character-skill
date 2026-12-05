@@ -13,7 +13,10 @@
 
 ---
 
-## 一、骨架结构（23 骨）
+## 一、骨架结构（示例：1.68 m 标准人形，23 骨）
+
+> 这一节是**一份参考实现**，不是所有角色都得长这样。通用做法在第七节：
+> 先测体型、选模板、再落点拟合；极端体型直接手写 bones。
 
 ```
 root
@@ -45,7 +48,7 @@ root
 **臂总长 = 0.252 + 0.224 = 0.476**（不含手），这个数字决定了出拳能伸多远。
 **腿总长 = 0.420 + 0.375 = 0.795**。
 
-### 非人形角色（直立小型动物 / 宠物）
+### 非人形角色（直立小型动物 / 宠物 / 机械 / 多足）
 
 不要照搬人形骨架。先看模型实际站姿再定结构——仓鼠图生 3D 出来是**直立站姿**（两条后腿站立、前爪垂在身侧），就按简化人形 + 尾巴来做，28 骨：
 
@@ -247,10 +250,12 @@ bpy.context.window.view_layer.objects.active = obj
 用 `scripts/` 里的自动管线（详见 `00-generic-pipeline.md`）：
 
 ```python
-import measure, archetypes, rig_build, weights
+import measure, archetypes, rig_build, weights, fit_rig
 m    = measure.measure(mesh_obj)
 arch, why = measure.guess_archetype(m)
 spec = archetypes.build_spec(m, arch); spec["height"] = m["height"]
+spec = fit_rig.fit_spec(spec, mesh_obj)       # 关节级落点拟合（非标体型必跑）
+print(fit_rig.check_spec(spec, mesh_obj))     # problem_bones 归零再往下走
 rig  = rig_build.build_armature(spec, name="Rig")
 rig_build.attach_mesh(mesh_obj, rig)          # 内含烘焙网格变换
 stats = weights.auto_weights(mesh_obj, rig, spec)   # 默认包络权重
@@ -266,3 +271,40 @@ stats = weights.auto_weights(mesh_obj, rig, spec)   # 默认包络权重
    避免 IK 无 pole target 时翻膝（单帧 46°、位移 241mm）。
 
 `bpy.ops` 相关的上下文坑见 `ctx.py`：`open_mainfile` 之后 `bpy.context.window` 是 None。
+
+### 手写 bones（模板套不上的体型）
+
+长颈、多足、机械、翼龙、带大尾巴的四足怪——模板比例一定偏，直接用实测坐标写：
+
+```python
+bones = [
+    # name, head, tail, parent, deform
+    ["root",        (0, 0, 0), (0, -0.05, 0),   None,        False],
+    ["hips",        (0, 0.02, 0.55), (0, 0.03, 0.60), "root", True],
+    ["spine",       (0, 0.03, 0.60), (0, 0.04, 0.72), "hips", True],
+    ["neck.01",     (0, 0.03, 0.72), (0, -0.02, 0.86), "spine", True],
+    ["neck.02",     (0, -0.02, 0.86), (0, -0.06, 0.98), "neck.01", True],
+    ["head",        (0, -0.06, 0.98), (0, -0.10, 1.10), "neck.02", True],
+    # …按实测的关键点继续补腿 / 翼 / 尾
+]
+spec = {"bones": bones}
+spec["bone_head"] = {b[0]: b[1] for b in bones}
+spec["bone_len"] = {b[0]: ((b[2][0]-b[1][0])**2 + (b[2][1]-b[1][1])**2 + (b[2][2]-b[1][2])**2) ** 0.5 for b in bones}
+spec["key_bones"] = [b[0] for b in bones if b[4]]
+spec["leg_chain"], spec["arm_chain"], spec["tail"] = [], [], []
+```
+
+取点方法的两个可靠来源：
+
+- **宽度剖面**：`measure.measure()` 里的 `profile` 给了 20 层宽度/深度，能直接读出头、颈、胸、腰、腿的分段高度。
+- **地面接触块**：`ground_patches` 的 `zmax` 是脚掌高度，`center` 是脚的位置，写脚骨不会再拍脑袋。
+
+写完先 `fit_rig.check_spec` 再建骨架——手写同样会偏，实测四足模板偏 8~14cm，
+手写的第一版也会偏 3~5cm，拟合一轮就能收进安全距离内。
+
+### 落点拟合的三条实操建议
+
+- **迭代 8~12 轮就够**：位移从 70mm 收敛到 3mm 通常 6~8 轮，继续迭代只是磨光。
+- **看 X 光图而不是看数值**：`xray_render` 出的图里只有穿出体外的骨段发亮，比读 20 行 JSON 快。
+- **改完重建骨架**：`fit_spec` 只返回新 spec，`rig_build.build_armature` 会重建骨架对象；
+  顶点组按名字保留，重挂 `attach_mesh` 后权重不用重算。

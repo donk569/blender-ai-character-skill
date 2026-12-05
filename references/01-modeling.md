@@ -128,3 +128,55 @@ for mat in bpy.data.materials:
 - 头发偏扁，像一整块壳
 - 手指、鞋带这类细节是贴图撑的，近看会软
 - 发光材质是烘死在贴图里的，不会真的亮（想让它亮要单独做发光几何或颜色遮罩）
+
+---
+
+## 九、阶段一已经脚本化（2026-11）
+
+上面写的是手工步骤，现在封装成 4 个脚本，一条命令跑完：
+
+```bash
+# 内置通道 / 任意 CLI / 任意 Python 钩子 / 已有模型，四选一
+BUDDY_TOKEN=tk_xxx python scripts/run_stage1.py 三视图.png --height 1.68 --name girl
+python scripts/run_stage1.py 三视图.png --backend command --cmd "tripo3d image --in {image} --out {out}"
+python scripts/run_stage1.py 三视图.png --hook my_gen.py:generate
+python scripts/run_stage1.py 三视图.png --model 已有.glb --height 1.68
+```
+
+| 脚本 | 职责 | 关键实现 |
+|---|---|---|
+| `run_stage1.py` | 编排 | 失败即停，输出 `work/` 目录结构 + 卡点提示 |
+| `stage1_cut.py` | 切三视图 | 竖直空白列聚类 + 底部标签裁切 |
+| `stage1_generate.py` | 图生 3D | base64 在进程内构造（绕 32KB 命令行限制）+ 断点续传 |
+| `stage1_import.py` | Blender 内收尾 | 归一化 / 修材质 / 布光 / 四视图 |
+
+### 踩过的三个坑
+
+**1. 切图不能按固定百分比。**
+不同来源的排版差异很大。按「每列有多少像素偏离背景色」找竖直空白带，切不开时
+（飘带、尾巴、地面阴影把三视图连住）逐级抬高列覆盖阈值 0.004 → 0.05，
+取第一个刚好切成 3 段的结果。实测两个案例：0.28m 的仓鼠图在 cover=0.008 时切开，
+1.68m 的少女图在 0.004（案例只用来标定阈值区间，不是写死参数）。
+
+**2. 脚下有 "Front / Side" 标签。**
+图生 3D 会把文字当成物体的一部分。做法：在下方区域找「最后一条空白横带」，
+若它下面只剩一条高度 < 15% 图高的内容带，就整体裁掉。实测两张图各裁掉 86px / 79px。
+
+**3. 相机镜像方向写反了。**
+`VIEWS` 的坐标按「角色朝 −Y」写。若检测到朝 +Y，Y 轴取反即可 ——
+第一版把 `pos[1] * H * fwd` 又乘了一次 `fwd`，相机跑到了模型背面，渲出来一片灰。
+另：3/4 视角的正交视野要比正视图宽（1.30H → 1.55H），否则长尾巴出画。
+
+### 3D 生成的后端与凭证
+
+`stage1_generate.py` 把"图生 3D"抽象成一个后端接口，**不绑定任何厂商**：
+
+| 后端 | 用法 | 说明 |
+|---|---|---|
+| `workbuddy` | `BUDDY_TOKEN=tk_xxx` | 宿主运行时下发，与会话绑定、很短命，**不能写进脚本或配置文件** |
+| `command` | `--backend command --cmd "... {image} ... {out}"` | 任意 CLI：Tripo / Meshy / 腾讯云 / 自建服务；没写 `{out}` 时自动找最新生成的模型 |
+| `python` | `--backend python --hook my_gen.py:generate` | 自己写十行胶水：函数返回 `{"files": [...]}` 或直接写 `out` |
+| `from-file` | `--from-file old.glb` | 已经有模型，只做登记 |
+
+后两个阶段（骨架、动画）完全本地，**不需要任何凭证** —— 所以即使 3D 这一环没接好，
+管线的主体能力也能用（`--skip-generate` + `--model 已有.glb`）。

@@ -174,3 +174,8 @@ except TypeError:
 | 摆姿势时尾巴分叉成两三股 | 网格本身就有位置重合的重复薄片（静止时重叠看不出来） | 权重按位置统一（`unify_coincident`）；根因是几何，需建模阶段修 |
 | `poll() 上下文缺失活动物体` | `wm.open_mainfile` 之后 `bpy.context.window` 为 None | 全部 `bpy.ops` 包进 `ctx.ov()` |
 | 写入权重卡几分钟 | 逐顶点调 `group.add()`，20 万顶点 = 几十万次调用 | 按权重档位（1/200）批量提交，几秒完成 |
+| 骨骼从头顶/后背/手臂穿出去 | 模板只保证比例，不保证落在体内；长体型的头骨偏 13.7cm | 建骨前跑 `fit_rig.fit_spec`，用 `xray_render` 复核 |
+| `check_spec` 报所有采样点都在体外 | `bvh.ray_cast(origin, dir, 1e-5)` —— 第三个参数是**最大射程**，传 1e-5 一条也打不中 | 不传第三个参数（或传很大的数） |
+| 拟合不出改善、位移每轮都在原地打转 | 按"骨"整体平移，链式父子的 head 被 `use_connect` 拉回父 tail | 按**关节**去重（子 head = 父 tail），父子共享位移 |
+| 绑定桥里带布尔参数就报 `NameError: name 'true' is not defined` | `json.dumps` 输出 JSON 的 true/false，直接 `exec` 不是 Python 字面量 | 注入时改成 `PARAMS = json.loads(<json 字符串>)` |
+| 中文角色名全变成 `character` | 文件名清洗正则只保留 `[0-9A-Za-z_-]` | 正则带 `\w` + `re.UNICODE`，中文名可直接用 |
